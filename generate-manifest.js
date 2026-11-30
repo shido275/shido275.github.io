@@ -9,6 +9,24 @@ const MANIFEST_PATH = path.join(__dirname, 'music-manifest.json');
 
 const CATEGORIES = ['Singles', 'EPs', 'Albums and Mixtapes', 'Albums and Mixtales', 'Compilations'];
 
+/* The release rules live in release-core.js so a manifest built here cannot
+   disagree with what the site draws. Without it a mode is carried as written. */
+let ReleaseCore = null;
+try {
+    ReleaseCore = require('./release-core.js');
+} catch (e) {
+    console.warn('release-core.js not found, distribution values are copied as written.');
+}
+
+/* How a release is handed out: the track's own JSON wins, then the release's
+   info.json, exactly the order site.js reads them in. Empty means the field is
+   left off and the site falls back to stream only. */
+function distributionFor(trackMeta, releaseInfo) {
+    const value = (trackMeta && trackMeta.distribution) || (releaseInfo && releaseInfo.distribution) || '';
+    if (!value) return '';
+    return ReleaseCore ? ReleaseCore.normalizeMode(value) : String(value);
+}
+
 function prettyName(fileName) {
     const ext = path.extname(fileName);
     const base = path.basename(fileName, ext);
@@ -44,6 +62,17 @@ function scanMusic() {
 
             const audioFiles = files.filter(f => AUDIO_EXTENSIONS.includes(path.extname(f).toLowerCase()));
             const imageFiles = files.filter(f => IMAGE_EXTENSIONS.includes(path.extname(f).toLowerCase()));
+
+            // The release's own file: it carries the delivery mode for every
+            // track in the folder, and is read once per release.
+            let releaseInfo = {};
+            if (files.includes('info.json')) {
+                try {
+                    releaseInfo = JSON.parse(fs.readFileSync(path.join(releasePath, 'info.json'), 'utf8'));
+                } catch (e) {
+                    console.warn(`Error parsing info.json in ${releasePath}:`, e.message);
+                }
+            }
 
             for (const audio of audioFiles) {
                 const audioBase = path.basename(audio, path.extname(audio));
@@ -94,6 +123,7 @@ function scanMusic() {
 
                 const audioStats = fs.statSync(path.join(releasePath, audio));
                 const defaultDate = audioStats.mtime.toISOString().split('T')[0];
+                const distribution = distributionFor(metadata, releaseInfo);
 
                 tracks.push({
                     title: metadata.title || prettyName(audio),
@@ -105,7 +135,8 @@ function scanMusic() {
                     path: relAudioPath,
                     date: metadata.date || defaultDate,
                     year: metadata.year || metadata.releaseYear || undefined,
-                    ...(displayCategory !== 'Singles' && { trackNumber: metadata.trackNumber || metadata.track || 0 })
+                    ...(displayCategory !== 'Singles' && { trackNumber: metadata.trackNumber || metadata.track || 0 }),
+                    ...(distribution && { distribution })
                 });
             }
         }
