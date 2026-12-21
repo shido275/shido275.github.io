@@ -27,6 +27,24 @@ function distributionFor(trackMeta, releaseInfo) {
     return ReleaseCore ? ReleaseCore.normalizeMode(value) : String(value);
 }
 
+/* A regenerated manifest must keep the dates the site already sorts by.
+   File mtimes move on every checkout and would reshuffle the chronology, so
+   the date of a known track is taken from the manifest that is being replaced. */
+function existingDates() {
+    const dates = new Map();
+    try {
+        if (!fs.existsSync(MANIFEST_PATH)) return dates;
+        const current = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+        if (!Array.isArray(current)) return dates;
+        for (const track of current) {
+            if (track && track.audioUrl && track.date) dates.set(track.audioUrl, track.date);
+        }
+    } catch (e) {
+        console.warn(`Could not read existing music manifest, dates fall back to file mtimes: ${e.message}`);
+    }
+    return dates;
+}
+
 function prettyName(fileName) {
     const ext = path.extname(fileName);
     const base = path.basename(fileName, ext);
@@ -37,6 +55,7 @@ function prettyName(fileName) {
 
 function scanMusic() {
     const tracks = [];
+    const keptDates = existingDates();
 
     if (!fs.existsSync(MUSIC_DIR)) {
         console.error('Music directory does not exist!');
@@ -122,7 +141,8 @@ function scanMusic() {
                 const relCoverPath = coverFile ? `Music/${cat}/${release}/${coverFile}` : '';
 
                 const audioStats = fs.statSync(path.join(releasePath, audio));
-                const defaultDate = audioStats.mtime.toISOString().split('T')[0];
+                const mtimeDate = audioStats.mtime.toISOString().split('T')[0];
+                const date = metadata.date || keptDates.get(relAudioPath) || mtimeDate;
                 const distribution = distributionFor(metadata, releaseInfo);
 
                 tracks.push({
@@ -133,7 +153,7 @@ function scanMusic() {
                     audioUrl: relAudioPath,
                     coverUrl: relCoverPath,
                     path: relAudioPath,
-                    date: metadata.date || defaultDate,
+                    date,
                     year: metadata.year || metadata.releaseYear || undefined,
                     ...(displayCategory !== 'Singles' && { trackNumber: metadata.trackNumber || metadata.track || 0 }),
                     ...(distribution && { distribution })
@@ -224,9 +244,9 @@ function scanBeats() {
             price: metadata.price || '',
             license: metadata.license || '',
             paymentUrl: metadata.paymentUrl || '',
-            paymentUrls: metadata.paymentUrls || {},
-            stemsUrl: metadata.stemsUrl || '',
-            extrasUrl: metadata.extrasUrl || '',
+            ...(metadata.paymentUrls && { paymentUrls: metadata.paymentUrls }),
+            ...(metadata.stemsUrl && { stemsUrl: metadata.stemsUrl }),
+            ...(metadata.extrasUrl && { extrasUrl: metadata.extrasUrl }),
             coverUrl: relCoverPath,
             audioUrl: relAudioPath,
             path: relAudioPath
